@@ -2,6 +2,10 @@
 
 [aloki-alok.github.io/mailgrade](https://aloki-alok.github.io/mailgrade/)
 
+[![release](https://img.shields.io/github/v/release/aloki-alok/mailgrade?label=release)](https://github.com/aloki-alok/mailgrade/releases)
+[![ci](https://img.shields.io/github/actions/workflow/status/aloki-alok/mailgrade/ci.yml?branch=main&label=ci)](https://github.com/aloki-alok/mailgrade/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+
 Grade any domain's email deliverability from your terminal. The `mg` command
 checks the DNS records and mail-server settings that decide whether your email
 reaches the inbox (SPF, DKIM, DMARC, reverse DNS, STARTTLS, MTA-STS, TLS-RPT,
@@ -133,4 +137,4 @@ Run `mg` with no domain to see the full help.
 
 ## License
 
-MIT
+MIT, see [LICENSE](./LICENSE). Built by [Alok Ranjan](https://alokranjan.me/). I wrote more about email deliverability in [You can't un-bounce an email](https://alokranjan.me/blog/email-deliverability/).
