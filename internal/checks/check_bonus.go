@@ -18,10 +18,13 @@ func (s *Scanner) checkTLSRPT() Result {
 		r.Summary = "not applicable: domain receives no mail"
 		return r
 	}
-	_, ok := s.firstTXT("_smtp._tls."+s.domain, func(t string) bool {
+	recs, err := s.matchingTXT("_smtp._tls."+s.domain, func(t string) bool {
 		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "v=tlsrptv1")
 	})
-	if ok {
+	if err != nil {
+		return noAnswer("TLS-RPT")
+	}
+	if len(recs) > 0 {
 		r.Status = Pass
 		r.Summary = "SMTP TLS reporting is configured"
 		return r

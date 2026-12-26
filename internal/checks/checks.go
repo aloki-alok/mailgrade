@@ -6,6 +6,8 @@
 package checks
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"time"
 
@@ -73,22 +75,32 @@ type Options struct {
 	SendingIPs  []string      // extra IPs to reverse-check and run against blocklists
 }
 
+type resolver interface {
+	MX(domain string) ([]dns.MXHost, error)
+	TXT(name string) ([]string, error)
+	IPs(host string) ([]net.IP, error)
+	PTR(ip net.IP) ([]string, error)
+	TLSA(name string) ([]string, error)
+}
+
 // Scanner holds a scan's shared state: the resolver and the MX data the MX
 // check discovers for the reachability, PTR, STARTTLS, and DANE checks to reuse.
 type Scanner struct {
 	domain string
-	res    *dns.Resolver
+	res    resolver
 	opts   Options
 
 	mx     []dns.MXHost
 	mxIPs  map[string][]net.IP
 	nullMX bool
 	spf    string // the domain's SPF record, cached by the SPF check for reuse
+
+	unanswered error
 }
 
 // Run scans a domain and returns a scored report. Checks run in a fixed order;
 // the MX check runs first because later checks reuse its discovered hosts.
-func Run(domain string, opts Options) Report {
+func Run(domain string, opts Options) (Report, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Second
 	}
@@ -99,22 +111,28 @@ func Run(domain string, opts Options) Report {
 		mxIPs:  map[string][]net.IP{},
 	}
 
-	results := []Result{
-		s.checkMX(),
-		s.checkSPF(),
-		s.checkDKIM(),
-		s.checkDMARC(),
-		s.checkPTR(),
-		s.checkSTARTTLS(),
-		s.checkMTASTS(),
-		s.checkTLSRPT(),
-		s.checkDANE(),
-		s.checkBIMI(),
-		s.checkDNSBL(),
+	var results []Result
+	for _, check := range []func() Result{
+		s.checkMX,
+		s.checkSPF,
+		s.checkDKIM,
+		s.checkDMARC,
+		s.checkPTR,
+		s.checkSTARTTLS,
+		s.checkMTASTS,
+		s.checkTLSRPT,
+		s.checkDANE,
+		s.checkBIMI,
+		s.checkDNSBL,
+	} {
+		results = append(results, check())
+		if s.unanswered != nil {
+			return Report{}, s.unanswered
+		}
 	}
 
 	score, grade := scoreOf(results)
-	return Report{Domain: domain, Results: results, Score: score, Grade: grade}
+	return Report{Domain: domain, Results: results, Score: score, Grade: grade}, nil
 }
 
 // scoreOf sums the per-result penalties, floors the score at 0, and grades it.
@@ -154,16 +172,39 @@ func (s *Scanner) smtpTimeout() time.Duration {
 	return 10 * time.Second
 }
 
-// firstTXT returns the first TXT record at name matching pred, or "" and false.
-func (s *Scanner) firstTXT(name string, pred func(string) bool) (string, bool) {
+func (s *Scanner) matchingTXT(name string, pred func(string) bool) ([]string, error) {
 	recs, err := s.res.TXT(name)
-	if err != nil {
-		return "", false
+	if err != nil && !isNotFound(err) {
+		return nil, err
 	}
+	var out []string
 	for _, r := range recs {
 		if pred(r) {
-			return r, true
+			out = append(out, r)
 		}
 	}
-	return "", false
+	return out, nil
+}
+
+// firstTXT returns the first TXT record at name matching pred, or "" and false.
+func (s *Scanner) firstTXT(name string, pred func(string) bool) (string, bool) {
+	recs, err := s.matchingTXT(name, pred)
+	if err != nil || len(recs) == 0 {
+		return "", false
+	}
+	return recs[0], true
+}
+
+func isNotFound(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
+}
+
+func noAnswer(name string) Result {
+	return Result{Name: name, Status: Skip, Summary: "not tested: the DNS lookup got no answer"}
+}
+
+func (s *Scanner) needsAnswer(name string, err error) Result {
+	s.unanswered = fmt.Errorf("no grade for %s: the %s lookup got no answer: %w", s.domain, name, err)
+	return noAnswer(name)
 }

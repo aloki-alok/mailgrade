@@ -51,7 +51,11 @@ func scan(args []string) int {
 		return 2
 	}
 
-	rep := checks.Run(f.domain, f.opts)
+	rep, err := checks.Run(f.domain, f.opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mg: %v\n", err)
+		return 1
+	}
 
 	if f.jsonOut {
 		if err := report.JSON(os.Stdout, rep); err != nil {

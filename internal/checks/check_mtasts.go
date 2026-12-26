@@ -20,10 +20,13 @@ func (s *Scanner) checkMTASTS() Result {
 		return r
 	}
 
-	_, hasTXT := s.firstTXT("_mta-sts."+s.domain, func(t string) bool {
+	recs, err := s.matchingTXT("_mta-sts."+s.domain, func(t string) bool {
 		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "v=stsv1")
 	})
-	if !hasTXT {
+	if err != nil {
+		return noAnswer("MTA-STS")
+	}
+	if len(recs) == 0 {
 		r.Status = Warn
 		r.penalty = 4
 		r.Summary = "no MTA-STS policy"

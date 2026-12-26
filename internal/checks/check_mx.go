@@ -14,7 +14,10 @@ import (
 func (s *Scanner) checkMX() Result {
 	r := Result{Name: "MX"}
 	mx, err := s.res.MX(s.domain)
-	if err != nil || len(mx) == 0 {
+	if err != nil && !isNotFound(err) {
+		return s.needsAnswer("MX", err)
+	}
+	if len(mx) == 0 {
 		r.Status = Fail
 		r.penalty = 25
 		r.Summary = "no MX records: this domain cannot receive mail"

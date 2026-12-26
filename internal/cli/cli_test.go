@@ -34,3 +34,9 @@ func TestParseFlags(t *testing.T) {
 		t.Error("expected error on bad --fail-on")
 	}
 }
+
+func TestAnUnreachableResolverGetsNoGrade(t *testing.T) {
+	if code := Run([]string{"example.com", "--no-network", "--resolver", "127.0.0.1:1", "--timeout", "50ms"}); code != 1 {
+		t.Fatalf("exit code %d, want 1: a failed lookup is not a missing record", code)
+	}
+}
