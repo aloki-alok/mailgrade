@@ -73,11 +73,19 @@ type Options struct {
 	SendingIPs  []string      // extra IPs to reverse-check and run against blocklists
 }
 
+type resolver interface {
+	MX(domain string) ([]dns.MXHost, error)
+	TXT(name string) ([]string, error)
+	IPs(host string) ([]net.IP, error)
+	PTR(ip net.IP) ([]string, error)
+	TLSA(name string) ([]string, error)
+}
+
 // Scanner holds a scan's shared state: the resolver and the MX data the MX
 // check discovers for the reachability, PTR, STARTTLS, and DANE checks to reuse.
 type Scanner struct {
 	domain string
-	res    *dns.Resolver
+	res    resolver
 	opts   Options
 
 	mx     []dns.MXHost
