@@ -26,8 +26,12 @@ func (s *Scanner) checkPTR() Result {
 
 	confirmed, total := 0, 0
 	for _, ip := range ips {
-		total++
 		names, err := s.res.PTR(ip)
+		if err != nil && !isNotFound(err) {
+			r.Findings = append(r.Findings, fmt.Sprintf("%s was not tested: the reverse lookup got no answer", ip))
+			continue
+		}
+		total++
 		if err != nil || len(names) == 0 {
 			r.Findings = append(r.Findings, fmt.Sprintf("%s has no PTR record", ip))
 			continue
@@ -41,6 +45,8 @@ func (s *Scanner) checkPTR() Result {
 	}
 
 	switch {
+	case total == 0:
+		return noAnswer(r.Name)
 	case confirmed == total:
 		r.Status = Pass
 		r.Summary = fmt.Sprintf("all %d MX address(es) have forward-confirmed rDNS", total)

@@ -12,10 +12,11 @@ import (
 // against the RFC 7208 limit of ten.
 func (s *Scanner) checkSPF() Result {
 	r := Result{Name: "SPF"}
-	txt, ok := s.firstTXT(s.domain, func(t string) bool {
-		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "v=spf1")
-	})
-	if !ok {
+	recs, err := s.matchingTXT(s.domain, isSPF)
+	if err != nil {
+		return s.needsAnswer("SPF", err)
+	}
+	if len(recs) == 0 {
 		r.Status = Fail
 		r.penalty = 20
 		r.Summary = "no SPF record"
@@ -30,14 +31,31 @@ func (s *Scanner) checkSPF() Result {
 		return r
 	}
 
+	txt := recs[0]
 	s.spf = txt
-	spf, _ := records.ParseSPF(txt)
-	r.Summary = fmt.Sprintf("v=spf1 with %s", allDesc(spf.AllQualifier))
+	if len(recs) > 1 {
+		return brokenSPF(fmt.Sprintf("%d SPF records, so receivers treat SPF as broken", len(recs)), "Merge them into one v=spf1 record.")
+	}
+
+	qualifier, via, broken, err := s.spfPolicy(txt)
+	if err != nil {
+		return s.needsAnswer("SPF", err)
+	}
+	if broken != "" {
+		return brokenSPF(broken, "Point redirect= at a name that publishes one SPF record, or list your senders here and end with -all.")
+	}
+	if qualifier == "" && strings.Contains(via, "%") {
+		return Result{Name: "SPF", Status: Skip, Summary: "not tested: redirect= uses a macro that depends on the sender"}
+	}
+	r.Summary = fmt.Sprintf("v=spf1 with %s", allDesc(qualifier))
+	if via != "" {
+		r.Findings = append(r.Findings, "the policy comes from redirect="+via)
+	}
 
 	lookups := s.countSPFLookups(txt, map[string]bool{}, 0)
 	r.Findings = append(r.Findings, fmt.Sprintf("%d DNS-lookup mechanism(s) of the 10 allowed", lookups))
 
-	switch spf.AllQualifier {
+	switch qualifier {
 	case "+":
 		r.Status = Fail
 		r.penalty = 20
@@ -66,6 +84,40 @@ func (s *Scanner) checkSPF() Result {
 	return r
 }
 
+func (s *Scanner) spfPolicy(txt string) (qualifier, via, broken string, err error) {
+	seen := map[string]bool{strings.ToLower(s.domain): true}
+	for {
+		spf, _ := records.ParseSPF(txt)
+		if spf.AllQualifier != "" || spf.Redirect == "" {
+			return spf.AllQualifier, via, "", nil
+		}
+		via = strings.ToLower(strings.TrimSuffix(spf.Redirect, "."))
+		if strings.Contains(via, "%") {
+			return "", via, "", nil
+		}
+		if seen[via] {
+			return "", via, "redirect= loops back to " + via, nil
+		}
+		seen[via] = true
+		recs, err := s.matchingTXT(via, isSPF)
+		if err != nil {
+			return "", via, "", err
+		}
+		if len(recs) != 1 {
+			count := "no SPF record"
+			if len(recs) > 1 {
+				count = fmt.Sprintf("%d SPF records", len(recs))
+			}
+			return "", via, fmt.Sprintf("redirect=%s has %s", via, count), nil
+		}
+		txt = recs[0]
+	}
+}
+
+func brokenSPF(summary, fix string) Result {
+	return Result{Name: "SPF", Status: Fail, penalty: 20, Summary: summary, Fixes: []string{fix}}
+}
+
 // countSPFLookups counts the DNS-lookup-incurring mechanisms in an SPF record,
 // following include and redirect targets recursively (guarding against loops and
 // runaway depth). This mirrors how a receiver enforces the limit.
@@ -91,7 +143,7 @@ func (s *Scanner) countSPFLookups(txt string, seen map[string]bool, depth int) i
 			}
 		}
 	}
-	if spf.Redirect != "" && !seen[spf.Redirect] {
+	if spf.AllQualifier == "" && spf.Redirect != "" && !seen[spf.Redirect] {
 		count++
 		seen[spf.Redirect] = true
 		if sub, ok := s.firstTXT(spf.Redirect, isSPF); ok {

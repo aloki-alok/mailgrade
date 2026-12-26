@@ -12,10 +12,13 @@ import (
 // reporting address is noted.
 func (s *Scanner) checkDMARC() Result {
 	r := Result{Name: "DMARC"}
-	txt, ok := s.firstTXT("_dmarc."+s.domain, func(t string) bool {
+	recs, err := s.matchingTXT("_dmarc."+s.domain, func(t string) bool {
 		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "v=dmarc1")
 	})
-	if !ok {
+	if err != nil {
+		return s.needsAnswer("DMARC", err)
+	}
+	if len(recs) == 0 {
 		r.Status = Fail
 		r.penalty = 20
 		r.Summary = "no DMARC record"
@@ -26,13 +29,18 @@ func (s *Scanner) checkDMARC() Result {
 		return r
 	}
 
-	d, _ := records.ParseDMARC(txt)
+	d, _ := records.ParseDMARC(recs[0])
 	r.Summary = "p=" + orNone(d.Policy)
 
-	switch d.Policy {
-	case "reject", "quarantine":
+	switch {
+	case (d.Policy == "reject" || d.Policy == "quarantine") && d.Pct == "0":
+		r.Status = Warn
+		r.penalty = 10
+		r.Findings = append(r.Findings, "pct=0 applies the policy to no mail, so it does not protect against spoofing")
+		r.Fixes = append(r.Fixes, "Raise pct, or remove it so the policy covers all mail.")
+	case d.Policy == "reject", d.Policy == "quarantine":
 		r.Status = Pass
-	case "none":
+	case d.Policy == "none":
 		r.Status = Warn
 		r.penalty = 10
 		r.Findings = append(r.Findings, "p=none only monitors; it does not protect against spoofing")
@@ -50,7 +58,7 @@ func (s *Scanner) checkDMARC() Result {
 		r.Findings = append(r.Findings, "no rua= aggregate reporting address, so you get no visibility")
 		r.Fixes = append(r.Fixes, "Add rua=mailto:<address> to receive aggregate reports.")
 	}
-	if pct := d.Pct; pct != "" && pct != "100" {
+	if pct := d.Pct; pct != "" && pct != "0" && pct != "100" {
 		r.Findings = append(r.Findings, "pct="+pct+": the policy applies to only some mail")
 	}
 	return r
